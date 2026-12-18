@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="本地运行的英语背单词与生词本 Web 应用，支持 SRS 间隔重复与 AI 例句。">
+<title>LearnEnglish</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232563EB'/%3E%3Ctext x='32' y='44' font-family='system-ui,sans-serif' font-size='34' font-weight='700' text-anchor='middle' fill='white'%3ELE%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+
+  <!-- Header -->
+  <header class="hdr">
+    <div class="brand">
+      <h1>LearnEnglish</h1>
+      <p class="sub">雅思阅读 7.5+ · 极速回忆 · 同义替换</p>
+    </div>
+    <nav class="tabs" role="tablist" aria-label="功能视图">
+      <button class="tab" type="button" data-mode="recite" role="tab" aria-selected="true" aria-controls="view-recite">背诵</button>
+      <button class="tab" type="button" data-mode="add" role="tab" aria-selected="false" aria-controls="view-add">记录</button>
+      <button class="tab" type="button" data-mode="words" role="tab" aria-selected="false" aria-controls="view-words">词库</button>
+    </nav>
+    <button id="themeBtn" type="button" class="icon-btn" title="切换主题" aria-label="切换主题">☾</button>
+  </header>
+
+  <main class="main-stage">
+    <!-- Recite -->
+    <section id="view-recite" class="view">
+      <div id="reciteCard" class="card recite"></div>
+    </section>
+
+    <!-- Add word -->
+    <section id="view-add" class="view" hidden>
+      <div class="card form">
+        <label class="field">
+          <span class="field-label">英文</span>
+          <input id="addWord" name="word" type="text" placeholder="例如 orchestrate"
+                 autocomplete="off" spellcheck="false">
+        </label>
+        <label class="field">
+          <span class="field-label">释义</span>
+          <input id="addZh" name="translation" type="text" placeholder="例如 v. 编排, 精心安排" autocomplete="off">
+        </label>
+        <label class="field">
+          <span class="field-label">雅思同义替换（选填，逗号分隔）</span>
+          <input id="addSyns" name="synonyms" type="text" placeholder="例如 coordinate, arrange, organize" autocomplete="off" spellcheck="false">
+        </label>
+        <button id="addBtn" type="button" class="btn primary">添加到生词本</button>
+        <div id="addFeedback" class="feedback"></div>
+      </div>
+    </section>
+
+    <!-- Words browser & stats -->
+    <section id="view-words" class="view" hidden>
+      <div class="card words-panel">
+        <div id="wordsStats" class="stats-grid"></div>
+        <div class="words-toolbar">
+          <input id="wordsSearch" name="words_search" type="search" aria-label="搜索英文或释义"
+                 placeholder="搜索英文或释义…" autocomplete="off" spellcheck="false">
+        </div>
+        <div id="wordsList" class="words-list"></div>
+      </div>
+    </section>
+  </main>
+
+</div>
+<script src="app.js"></script>
+</body>
+</html>
