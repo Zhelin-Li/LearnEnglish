@@ -199,14 +199,43 @@ try:
     assert r_ans.status_code == 200 and r_ans.get_json()["idx"] == 1
     assert r_ans.get_json()["counts"]["hard"] == 1
 
-    # Add an extra new word after initial session plan and boost via POST /api/recite/extra
+    # Add an extra new word after initial session plan and verify cross-day / batch rules
     client.post(
         "/api/words",
         json={"word": "erode", "translation": "v. 侵蚀, 削弱"},
         headers={"Host": "127.0.0.1:5000"},
     )
-    r_extra = client.post("/api/recite/extra", json={}, headers={"Host": "127.0.0.1:5000"}).get_json()
+    # Stale client date (tab left open overnight) must be rejected with 409
+    r_stale = client.post(
+        "/api/recite/extra",
+        json={"date": "2020-01-01"},
+        headers={"Host": "127.0.0.1:5000"},
+    )
+    assert r_stale.status_code == 409
+
+    # Unfinished queue is not extended mid-run
+    r_mid_extra = client.post(
+        "/api/recite/extra",
+        json={"date": r_sess["date"]},
+        headers={"Host": "127.0.0.1:5000"},
+    ).get_json()
+    assert len(r_mid_extra["queue"]) == 5
+
+    # Finish remaining cards, then boost via POST /api/recite/extra
+    for pos in range(1, 5):
+        client.post(
+            "/api/recite/answer",
+            json={"word": r_sess["queue"][pos]["word"], "rating": "easy", "idx": pos},
+            headers={"Host": "127.0.0.1:5000"},
+        )
+    r_extra = client.post(
+        "/api/recite/extra",
+        json={"date": r_sess["date"]},
+        headers={"Host": "127.0.0.1:5000"},
+    ).get_json()
     assert len(r_extra["queue"]) == 6 and r_extra["unseen_count"] == 0
+    assert r_extra["batch_start"] == 5 and r_extra["idx"] == 5
+    assert r_extra["counts"] == {"easy": 0, "hard": 0, "forgot": 0}
 
     print("ALL VERDICT TESTS PASSED")
 finally:

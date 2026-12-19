@@ -265,8 +265,10 @@ function appendHighlighted(targetEl, prefix, sentence, word, cls = "ctx-target")
 const reciteCard = $("#reciteCard");
 
 const recite = {
+  date: "",
   queue: [],
   idx: 0,
+  batchStart: 0,
   review: false,
   reviewAvailable: false,
   unseenCount: 0,
@@ -304,8 +306,10 @@ async function loadReciteSession() {
   try {
     const s = await api("/api/recite/session");
     Object.assign(recite, {
+      date: s.date || "",
       queue: s.queue,
       idx: s.idx,
+      batchStart: s.batch_start ?? 0,
       review: s.review,
       reviewAvailable: Boolean(s.review_available),
       unseenCount: s.unseen_count ?? 0,
@@ -335,10 +339,12 @@ async function loadExtraNewWords() {
   recite.busy = true;
   showReciteLoading();
   try {
-    const s = await post("/api/recite/extra", {});
+    const s = await post("/api/recite/extra", { date: recite.date });
     Object.assign(recite, {
+      date: s.date || recite.date,
       queue: s.queue,
       idx: s.idx,
+      batchStart: s.batch_start ?? 0,
       review: s.review,
       reviewAvailable: Boolean(s.review_available),
       unseenCount: s.unseen_count ?? 0,
@@ -366,6 +372,8 @@ function makeExtraNewBtn(primary = false) {
 }
 
 function renderReciteEmpty() {
+  stopCardTimer();
+  recite.stage = "done";
   reciteCard.replaceChildren();
   const box = el("div", "hint");
   if (recite.review) {
@@ -395,11 +403,13 @@ function renderCard() {
   reciteCard.replaceChildren();
 
   // meta row
+  const bStart = recite.review ? 0 : Math.min(recite.batchStart || 0, recite.idx);
   const meta = el("div", "meta");
-  meta.append(el("span", "", `${recite.idx + 1} / ${recite.queue.length}`));
+  meta.append(el("span", "", `${recite.idx - bStart + 1} / ${recite.queue.length - bStart}`));
   const pills = el("span", "pills");
   const timerPill = el("span", "pill timer fast", "0.0s");
   pills.append(timerPill);
+  if (bStart > 0 && !recite.review) pills.append(el("span", "pill", "加餐"));
   if (entry.quiz === "context") pills.append(el("span", "pill", "语境盲读"));
   pills.append(el("span", "pill", `S${entry.section}`));
   meta.append(pills);
@@ -552,6 +562,7 @@ async function submitRating(rating) {
       idx: recite.idx,
     });
     recite.idx = r.idx;
+    if (r.batch_start != null) recite.batchStart = r.batch_start;
     recite.missed = r.missed;
     recite.counts = r.counts || recite.counts;
     recite.reviewAvailable = Boolean(r.review_available);
@@ -567,14 +578,20 @@ async function submitRating(rating) {
 }
 
 async function resyncSession() {
-  if (mode !== "recite" || recite.busy || !recite.queue.length) return;
-  if (recite.stage === "back") return;
+  if (mode !== "recite" || recite.busy || !recite.date) return;
   try {
     const s = await api("/api/recite/session");
-    if (s.review === recite.review && s.idx <= recite.idx) return;
+    const sameDay = s.date === recite.date;
+    if (sameDay && recite.stage === "back") return;
+    if (sameDay && s.review === recite.review
+        && s.queue.length === recite.queue.length && s.idx <= recite.idx) {
+      return;
+    }
     Object.assign(recite, {
+      date: s.date || recite.date,
       queue: s.queue,
       idx: s.idx,
+      batchStart: s.batch_start ?? 0,
       review: s.review,
       reviewAvailable: Boolean(s.review_available),
       unseenCount: s.unseen_count ?? recite.unseenCount,
@@ -582,7 +599,9 @@ async function resyncSession() {
       missed: s.missed,
       counts: s.counts || recite.counts,
     });
-    s.idx >= s.queue.length ? renderDone() : renderCard();
+    if (!s.queue.length) renderReciteEmpty();
+    else if (s.idx >= s.queue.length) renderDone();
+    else renderCard();
   } catch { /* ignore while restarting */ }
 }
 
@@ -593,12 +612,18 @@ window.addEventListener("focus", resyncSession);
 
 function renderDone() {
   stopCardTimer();
+  recite.stage = "done";
   reciteCard.replaceChildren();
   const box = el("div", "hint");
-  box.append(el("span", "big", recite.review ? "语境重刷完成" : "今日词库完成"));
+  const bStart = recite.review ? 0 : Math.min(recite.batchStart || 0, recite.queue.length);
+  const batchTotal = Math.max(0, recite.queue.length - bStart);
+  const title = recite.review
+    ? "语境重刷完成"
+    : (bStart > 0 ? "加餐新词完成" : "今日词库完成");
+  box.append(el("span", "big", title));
   const c = recite.counts || { easy: 0, hard: 0, forgot: recite.missed };
   box.append(document.createTextNode(
-    `共 ${recite.queue.length} 词 · 秒懂 ${c.easy || 0} · 犹豫 ${c.hard || 0} · 不认识 ${c.forgot || 0}`));
+    `共 ${batchTotal} 词 · 秒懂 ${c.easy || 0} · 犹豫 ${c.hard || 0} · 不认识 ${c.forgot || 0}`));
   if (recite.reviewAvailable || recite.unseenCount > 0) {
     const actions = el("div", "done-actions");
     if (recite.reviewAvailable) {

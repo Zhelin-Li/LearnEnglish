@@ -97,13 +97,16 @@ def api_recite_session():
             if queue and idx >= len(queue) else False
         )
         unseen_count = recite.count_unseen_words(sections, srs, state)
+        bcounts = recite.batch_counts(state)
         recite.save_json(STATE_PATH, state)
     return jsonify({
+        "date": today,
         "queue": [_entry_dict(w, quiz, paraphrases) for w, quiz in queue],
         "idx": idx,
+        "batch_start": 0 if review else int(state.get("batch_start", 0)),
         "review": review,
-        "missed": 0 if review else state.get("missed", 0),
-        "counts": state.get("counts", {"easy": 0, "hard": 0, "forgot": 0}),
+        "missed": 0 if review else bcounts.get("forgot", 0),
+        "counts": bcounts,
         "review_available": review_available,
         "unseen_count": unseen_count,
         "extra_batch": recite.EXTRA_NEW_BATCH,
@@ -112,22 +115,32 @@ def api_recite_session():
 
 @app.post("/api/recite/extra")
 def api_recite_extra():
+    body = request.get_json(silent=True) or {}
+    client_date = str(body.get("date", "")).strip() if isinstance(body, dict) else ""
     today = date.today().isoformat()
+    if client_date and client_date != today:
+        return jsonify({"error": "session expired"}), 409
+
     with data_lock():
-        sections = recite.load_sections(WORDS_PATH)
         state = recite.load_json(STATE_PATH)
+        if state.get("date") != today:
+            return jsonify({"error": "session expired"}), 409
+        sections = recite.load_sections(WORDS_PATH)
         srs = recite.load_json(SRS_PATH)
         paraphrases = recite.load_json(PARAPHRASES_PATH)
         queue, state, idx = recite.append_extra_new_words(
             sections, state, today, srs)
         unseen_count = recite.count_unseen_words(sections, srs, state)
+        bcounts = recite.batch_counts(state)
         recite.save_json(STATE_PATH, state)
     return jsonify({
+        "date": today,
         "queue": [_entry_dict(w, quiz, paraphrases) for w, quiz in queue],
         "idx": idx,
+        "batch_start": int(state.get("batch_start", 0)),
         "review": False,
-        "missed": state.get("missed", 0),
-        "counts": state.get("counts", {"easy": 0, "hard": 0, "forgot": 0}),
+        "missed": bcounts.get("forgot", 0),
+        "counts": bcounts,
         "review_available": False,
         "unseen_count": unseen_count,
         "extra_batch": recite.EXTRA_NEW_BATCH,
@@ -165,6 +178,7 @@ def api_recite_answer():
 
     return jsonify({
         "idx": result["idx"],
+        "batch_start": result["batch_start"],
         "missed": result["missed"],
         "counts": result["counts"],
         "review_available": result["review_available"],

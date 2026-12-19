@@ -236,6 +236,31 @@ def count_unseen_words(sections: list[Section], srs: dict,
     )
 
 
+def batch_counts(state: dict) -> dict:
+    """Return {easy, hard, forgot} counts for the active batch slice
+    queue[batch_start:] so an extra +20 boost reports its own 20-word summary."""
+    queue = state.get("queue", [])
+    bstart = max(0, min(int(state.get("batch_start", 0)), len(queue)))
+    if bstart == 0:
+        return dict(state.get("counts") or {
+            "easy": 0, "hard": 0, "forgot": state.get("missed", 0),
+        })
+    verdicts = state.get("verdicts") or {}
+    counts = {"easy": 0, "hard": 0, "forgot": 0}
+    seen: set[str] = set()
+    for item in queue[bstart:]:
+        if not isinstance(item, list) or not item:
+            continue
+        key = str(item[0]).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        r = (verdicts.get(key) or {}).get("rating")
+        if r in counts:
+            counts[r] += 1
+    return counts
+
+
 def daily_session(sections: list[Section], state: dict, today: str,
                   srs: dict) -> tuple[list[QueueItem], dict, int]:
     """Return (queue, state, start_idx) for today's session.
@@ -251,7 +276,9 @@ def daily_session(sections: list[Section], state: dict, today: str,
         queue: list[QueueItem] = []
         queued_keys: set[str] = set()
         start_idx = 0
+        bstart_idx = 0
         saved_idx = max(0, int(state.get("idx", 0)))
+        saved_bstart = max(0, int(state.get("batch_start", 0)))
         for pos, item in enumerate(state["queue"]):
             if not isinstance(item, list) or len(item) < 2:
                 continue
@@ -261,6 +288,8 @@ def daily_session(sections: list[Section], state: dict, today: str,
                 continue
             if pos < saved_idx:
                 start_idx += 1
+            if pos < saved_bstart:
+                bstart_idx += 1
             queue.append((w, quiz))
             queued_keys.add(w.word.lower())
         for w in due_words(sections, srs, today):
@@ -270,6 +299,7 @@ def daily_session(sections: list[Section], state: dict, today: str,
                 queue.append((w, _review_quiz(w, srs)))
         state["queue"] = _serialize(queue)
         state["idx"] = min(start_idx, len(queue))
+        state["batch_start"] = min(bstart_idx, state["idx"])
         state.setdefault("counts", {"easy": 0, "hard": 0, "forgot": state.get("missed", 0)})
         return queue, state, state["idx"]
 
@@ -311,6 +341,7 @@ def daily_session(sections: list[Section], state: dict, today: str,
         "new_section_date": today if fresh else state.get("new_section_date"),
         "queue": _serialize(queue),
         "idx": 0,
+        "batch_start": 0,
         "missed": 0,
         "counts": {"easy": 0, "hard": 0, "forgot": 0},
         "verdicts": {},
@@ -374,8 +405,12 @@ def load_active_session(sections: list[Section], state: dict, today: str,
 
 def append_extra_new_words(sections: list[Section], state: dict, today: str,
                            srs: dict, count: int = EXTRA_NEW_BATCH) -> tuple[list[QueueItem], dict, int]:
-    """Append up to `count` unseen words to today's main queue and resume."""
+    """Append up to `count` unseen words as a fresh batch once today's main
+    queue is finished."""
     queue, state, idx = daily_session(sections, state, today, srs)
+    if idx < len(queue):
+        return queue, state, idx
+
     queued_keys = {w.word.lower() for w, _ in queue}
 
     added: list[WordEntry] = []
@@ -392,6 +427,7 @@ def append_extra_new_words(sections: list[Section], state: dict, today: str,
             break
 
     if added:
+        state["batch_start"] = len(queue)
         queue.extend((w, "recall") for w in added)
         state["queue"] = _serialize(queue)
         state["new_section_date"] = today
@@ -534,10 +570,12 @@ def apply_session_answer(
 
     finished = idx >= len(active_queue)
     review_available = bool(review_session(sections, state)) if finished else False
+    bcounts = batch_counts(state)
     return {
         "idx": idx,
-        "missed": 0 if review else state.get("missed", 0),
-        "counts": state.get("counts", {"easy": 0, "hard": 0, "forgot": 0}),
+        "batch_start": 0 if review else int(state.get("batch_start", 0)),
+        "missed": 0 if review else bcounts.get("forgot", 0),
+        "counts": bcounts,
         "review_available": review_available,
     }
 
