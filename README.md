@@ -10,7 +10,7 @@ pip install -r requirements.txt
 python app.py
 ```
 
-启动后浏览器会自动打开 <http://127.0.0.1:5000>。
+启动后浏览器会自动打开 <http://127.0.0.1:5050>（默认使用 `5050` 端口以避开 macOS AirPlay 占用的 `5000`，可用 `LE_PORT` 覆盖）。
 
 数据目录的解析顺序（见 [core/paths.py](core/paths.py)）：环境变量 `LEARNENGLISH_DATA_DIR` → 仓库根目录的 `data_dir.txt`（每机器一份、不进 git）→ 仓库内的 `Data/`（兜底，不进 git）。若目标目录中 `Words.md` 尚未同步就绪，服务会主动报错失败，避免误建空文件覆盖云盘数据。
 

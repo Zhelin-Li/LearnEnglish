@@ -170,9 +170,10 @@ try:
     importlib.reload(flask_app)
 
     client = flask_app.app.test_client()
+    host_hdr = {"Host": f"127.0.0.1:{flask_app.PORT}"}
     flask_app.app.config["TESTING"] = False
     flask_app.app.logger.disabled = True
-    r_missing = client.get("/api/recite/session", headers={"Host": "127.0.0.1:5000"})
+    r_missing = client.get("/api/recite/session", headers=host_hdr)
     flask_app.app.logger.disabled = False
     assert r_missing.status_code == 500 and not os.path.exists(core_paths.WORDS_PATH)
 
@@ -180,21 +181,21 @@ try:
     r_add = client.post(
         "/api/words",
         json={"word": "undermine", "translation": "v. 削弱", "synonyms": "erode, weaken"},
-        headers={"Host": "127.0.0.1:5000"},
+        headers=host_hdr,
     )
     assert r_add.status_code == 200 and r_add.get_json()["ok"] is True
 
-    r_words = client.get("/api/words", headers={"Host": "127.0.0.1:5000"}).get_json()
+    r_words = client.get("/api/words", headers=host_hdr).get_json()
     und = next(w for w in r_words["words"] if w["word"] == "undermine")
     assert und["synonyms"] == ["erode", "weaken"]
 
-    r_sess = client.get("/api/recite/session", headers={"Host": "127.0.0.1:5000"}).get_json()
+    r_sess = client.get("/api/recite/session", headers=host_hdr).get_json()
     assert len(r_sess["queue"]) == 5
     first_w = r_sess["queue"][0]["word"]
     r_ans = client.post(
         "/api/recite/answer",
         json={"word": first_w, "rating": "hard", "idx": 0},
-        headers={"Host": "127.0.0.1:5000"},
+        headers=host_hdr,
     )
     assert r_ans.status_code == 200 and r_ans.get_json()["idx"] == 1
     assert r_ans.get_json()["counts"]["hard"] == 1
@@ -203,13 +204,13 @@ try:
     client.post(
         "/api/words",
         json={"word": "erode", "translation": "v. 侵蚀, 削弱"},
-        headers={"Host": "127.0.0.1:5000"},
+        headers=host_hdr,
     )
     # Stale client date (tab left open overnight) must be rejected with 409
     r_stale = client.post(
         "/api/recite/extra",
         json={"date": "2020-01-01"},
-        headers={"Host": "127.0.0.1:5000"},
+        headers=host_hdr,
     )
     assert r_stale.status_code == 409
 
@@ -217,7 +218,7 @@ try:
     r_mid_extra = client.post(
         "/api/recite/extra",
         json={"date": r_sess["date"]},
-        headers={"Host": "127.0.0.1:5000"},
+        headers=host_hdr,
     ).get_json()
     assert len(r_mid_extra["queue"]) == 5
 
@@ -226,12 +227,12 @@ try:
         client.post(
             "/api/recite/answer",
             json={"word": r_sess["queue"][pos]["word"], "rating": "easy", "idx": pos},
-            headers={"Host": "127.0.0.1:5000"},
+            headers=host_hdr,
         )
     r_extra = client.post(
         "/api/recite/extra",
         json={"date": r_sess["date"]},
-        headers={"Host": "127.0.0.1:5000"},
+        headers=host_hdr,
     ).get_json()
     assert len(r_extra["queue"]) == 6 and r_extra["unseen_count"] == 0
     assert r_extra["batch_start"] == 5 and r_extra["idx"] == 5

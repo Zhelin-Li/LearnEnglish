@@ -1,7 +1,7 @@
 """
 LearnEnglish — local web app (IELTS Reading 7.5+ Active Recall Edition).
 
-Run:  python app.py   (then the browser opens http://127.0.0.1:5000)
+Run:  python app.py   (then the browser opens http://127.0.0.1:5050)
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ from core.paths import (
 )
 from core.tts import synthesize_mp3
 
-HOST, PORT = "127.0.0.1", 5000
+HOST, PORT = "127.0.0.1", int(os.environ.get("LE_PORT", "5050"))
 _ALLOWED_HOSTS = {f"{HOST}:{PORT}", f"localhost:{PORT}"}
 
 app = Flask(__name__, static_folder="static", static_url_path="")
