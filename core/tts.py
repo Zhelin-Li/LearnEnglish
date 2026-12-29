@@ -67,11 +67,11 @@ def _fetch_edge_mp3(text: str) -> bytes:
 
     async def _stream() -> bytes:
         comm = edge_tts.Communicate(text, VOICE, rate=RATE)
-        return b"".join(
+        return b"".join([
             chunk["data"]
             async for chunk in comm.stream()
             if chunk.get("type") == "audio" and chunk.get("data")
-        )
+        ])
 
     try:
         return asyncio.run(asyncio.wait_for(_stream(), timeout=8.0))
