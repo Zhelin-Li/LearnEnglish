@@ -17,13 +17,17 @@ from __future__ import annotations
 import os
 import re
 import webbrowser
-from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
 from flask import Flask, abort, jsonify, request, send_file
 
 from core import recite
-from core.examples import _load_api_key, generate_example, generate_paraphrase
+from core.examples import (
+    _load_api_key,
+    generate_card_bundle,
+    generate_example,
+    generate_paraphrase,
+)
 from core.paths import (
     EXAMPLES_PATH,
     PARAPHRASES_PATH,
@@ -201,13 +205,12 @@ def api_recite_example():
     need_ex = not example
     need_para = not para
     if need_ex or need_para:
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            f_ex = (pool.submit(generate_example, entry.word, entry.translation)
-                    if need_ex else None)
-            f_para = (pool.submit(generate_paraphrase, entry.word, entry.translation)
-                      if need_para else None)
-            new_ex = f_ex.result() if f_ex else ""
-            new_para = f_para.result() if f_para else {}
+        if need_ex and need_para:
+            new_ex, new_para = generate_card_bundle(entry.word, entry.translation)
+        elif need_ex:
+            new_ex, new_para = generate_example(entry.word, entry.translation), {}
+        else:
+            new_ex, new_para = "", generate_paraphrase(entry.word, entry.translation)
 
         if new_ex or new_para:
             with data_lock():

@@ -37,6 +37,7 @@ let currentAudio = null;
 let speakSeq = 0;
 let speakTimer = null;
 const preloadedTts = new Set();
+const preloadedCtx = new Set();
 
 const NOVELTY_VOICES =
   /\b(albert|bad news|bahh|bells|boing|bubbles|cellos|fred|good news|jester|junior|kathy|organ|ralph|superstar|trinoids|whisper|wobble|zarvox)\b/i;
@@ -103,6 +104,14 @@ function speakOfflineFallback(text, seq) {
   } else {
     run();
   }
+}
+
+function preloadCardContext(word) {
+  const norm = (word || "").trim();
+  if (!norm || preloadedCtx.has(norm.toLowerCase())) return;
+  if (preloadedCtx.size > 200) preloadedCtx.clear();
+  preloadedCtx.add(norm.toLowerCase());
+  fetch(`/api/recite/example?word=${encodeURIComponent(norm)}`).catch(() => {});
 }
 
 function preloadTts(text) {
@@ -455,7 +464,9 @@ function renderCard() {
       : "1.5 秒内主动回忆词义（不依赖例句）· 空格 / Enter 翻面"));
 
   fetchCardContext(entry);
-  preloadTts(recite.queue[recite.idx + 1]?.word);
+  const nextWord = recite.queue[recite.idx + 1]?.word;
+  preloadTts(nextWord);
+  preloadCardContext(nextWord);
 }
 
 function fetchCardContext(entry) {
