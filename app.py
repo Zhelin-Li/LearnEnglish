@@ -2,14 +2,6 @@
 LearnEnglish — local web app (IELTS Reading 7.5+ Active Recall Edition).
 
 Run:  python app.py   (then the browser opens http://127.0.0.1:5000)
-
-Thin Flask API over the core logic:
-  • core/examples.py — AI IELTS examples & paraphrase networks (DeepSeek API)
-  • core/tts.py      — cross-platform neural TTS with local MP3 cache
-  • core/recite.py   — sections, recall/context sessions, 3-tier SRS
-
-All persistent learning records (Words.md, progress.json, srs.json,
-examples.json, paraphrases.json) live in DATA_DIR (see core/paths.py).
 """
 
 from __future__ import annotations
@@ -58,18 +50,23 @@ def _json_body() -> dict:
 
 
 def _parse_synonyms(raw) -> list[str]:
-    if isinstance(raw, list):
-        parts = [str(x).strip() for x in raw]
-    else:
-        parts = re.split(r"[,，;/|]+", str(raw or ""))
-    out: list[str] = []
+    parts = [str(x) for x in raw] if isinstance(raw, list) else re.split(r"[,，;/|]+", str(raw or ""))
     seen: set[str] = set()
+    out: list[str] = []
     for p in parts:
-        clean = p.strip()
-        if clean and clean.lower() not in seen:
+        if (clean := p.strip()) and clean.lower() not in seen:
             seen.add(clean.lower())
             out.append(clean[:60])
     return out[:6]
+
+
+def _validate_cells(word: str, translation: str) -> tuple | None:
+    if not word or not translation:
+        return jsonify({"ok": False, "error": "请填写英文和释义"}), 400
+    if (not recite.is_valid_cell(word, 100) or word.startswith("-")
+            or not recite.is_valid_cell(translation, 500)):
+        return jsonify({"ok": False, "error": "不能包含 | 或换行，英文不能以 - 开头"}), 400
+    return None
 
 
 def _entry_dict(w: recite.WordEntry, quiz: str, paraphrases: dict) -> dict:
@@ -84,26 +81,10 @@ def _entry_dict(w: recite.WordEntry, quiz: str, paraphrases: dict) -> dict:
     }
 
 
-# ── Recite ────────────────────────────────────────────────────────
-
-@app.get("/api/recite/session")
-def api_recite_session():
-    with data_lock():
-        sections = recite.load_sections(WORDS_PATH)
-        state = recite.load_json(STATE_PATH)
-        srs = recite.load_json(SRS_PATH)
-        paraphrases = recite.load_json(PARAPHRASES_PATH)
-        today = date.today().isoformat()
-        queue, state, idx, review = recite.load_active_session(
-            sections, state, today, srs)
-        review_available = (
-            bool(recite.review_session(sections, state))
-            if queue and idx >= len(queue) else False
-        )
-        unseen_count = recite.count_unseen_words(sections, srs, state)
-        bcounts = recite.batch_counts(state)
-        recite.save_json(STATE_PATH, state)
-    return jsonify({
+def _session_payload(sections, state, srs, paraphrases, queue, idx, review, today):
+    bcounts = recite.batch_counts(state)
+    review_avail = bool(recite.review_session(sections, state)) if (queue and idx >= len(queue)) else False
+    return {
         "date": today,
         "queue": [_entry_dict(w, quiz, paraphrases) for w, quiz in queue],
         "idx": idx,
@@ -111,10 +92,26 @@ def api_recite_session():
         "review": review,
         "missed": 0 if review else bcounts.get("forgot", 0),
         "counts": bcounts,
-        "review_available": review_available,
-        "unseen_count": unseen_count,
+        "review_available": review_avail,
+        "unseen_count": recite.count_unseen_words(sections, srs, state),
         "extra_batch": recite.EXTRA_NEW_BATCH,
-    })
+    }
+
+
+# ── Recite ────────────────────────────────────────────────────────
+
+@app.get("/api/recite/session")
+def api_recite_session():
+    today = date.today().isoformat()
+    with data_lock():
+        sections = recite.load_sections(WORDS_PATH)
+        state = recite.load_json(STATE_PATH)
+        srs = recite.load_json(SRS_PATH)
+        paraphrases = recite.load_json(PARAPHRASES_PATH)
+        queue, state, idx, review = recite.load_active_session(sections, state, today, srs)
+        payload = _session_payload(sections, state, srs, paraphrases, queue, idx, review, today)
+        recite.save_json(STATE_PATH, state)
+    return jsonify(payload)
 
 
 @app.post("/api/recite/extra")
@@ -132,82 +129,50 @@ def api_recite_extra():
         sections = recite.load_sections(WORDS_PATH)
         srs = recite.load_json(SRS_PATH)
         paraphrases = recite.load_json(PARAPHRASES_PATH)
-        queue, state, idx = recite.append_extra_new_words(
-            sections, state, today, srs)
-        unseen_count = recite.count_unseen_words(sections, srs, state)
-        bcounts = recite.batch_counts(state)
+        queue, state, idx = recite.append_extra_new_words(sections, state, today, srs)
+        payload = _session_payload(sections, state, srs, paraphrases, queue, idx, False, today)
         recite.save_json(STATE_PATH, state)
-    return jsonify({
-        "date": today,
-        "queue": [_entry_dict(w, quiz, paraphrases) for w, quiz in queue],
-        "idx": idx,
-        "batch_start": int(state.get("batch_start", 0)),
-        "review": False,
-        "missed": bcounts.get("forgot", 0),
-        "counts": bcounts,
-        "review_available": False,
-        "unseen_count": unseen_count,
-        "extra_batch": recite.EXTRA_NEW_BATCH,
-    })
+    return jsonify(payload)
 
 
 @app.post("/api/recite/answer")
 def api_recite_answer():
     body = _json_body()
     word = str(body.get("word", "")).strip()
-    rating = body.get("rating")
-    if rating is None and "known" in body:
-        rating = body.get("known") is True
+    rating = body.get("rating", body.get("known") is True)
     today = date.today().isoformat()
 
     with data_lock():
         state = recite.load_json(STATE_PATH)
         if state.get("date") != today:
             return jsonify({"error": "session expired"}), 409
-
         sections = recite.load_sections(WORDS_PATH)
         srs = recite.load_json(SRS_PATH)
         result = recite.apply_session_answer(
-            sections,
-            state,
-            srs,
-            word=word,
-            rating=rating,
-            raw_idx=body.get("idx"),
-            today=today,
+            sections, state, srs,
+            word=word, rating=rating, raw_idx=body.get("idx"), today=today,
         )
-        unseen_count = recite.count_unseen_words(sections, srs, state)
+        unseen = recite.count_unseen_words(sections, srs, state)
         recite.save_json(SRS_PATH, srs)
         recite.save_json(STATE_PATH, state)
 
-    return jsonify({
-        "idx": result["idx"],
-        "batch_start": result["batch_start"],
-        "missed": result["missed"],
-        "counts": result["counts"],
-        "review_available": result["review_available"],
-        "unseen_count": unseen_count,
-        "extra_batch": recite.EXTRA_NEW_BATCH,
-    })
+    return jsonify({**result, "unseen_count": unseen, "extra_batch": recite.EXTRA_NEW_BATCH})
 
 
 @app.get("/api/recite/example")
 def api_recite_example():
     with data_lock():
-        entry = recite.find_word(recite.load_sections(WORDS_PATH),
-                                 request.args.get("word", ""))
+        entry = recite.find_word(recite.load_sections(WORDS_PATH), request.args.get("word", ""))
         if entry is None:
             return jsonify({"example": "", "synonyms": [], "nuance": ""})
         key = entry.word.lower()
         example = recite.load_json(EXAMPLES_PATH).get(key, "")
         para = recite.load_json(PARAPHRASES_PATH).get(key)
 
-    need_ex = not example
-    need_para = not para
-    if need_ex or need_para:
-        if need_ex and need_para:
+    if not example or not para:
+        if not example and not para:
             new_ex, new_para = generate_card_bundle(entry.word, entry.translation)
-        elif need_ex:
+        elif not example:
             new_ex, new_para = generate_example(entry.word, entry.translation), {}
         else:
             new_ex, new_para = "", generate_paraphrase(entry.word, entry.translation)
@@ -215,16 +180,14 @@ def api_recite_example():
         if new_ex or new_para:
             with data_lock():
                 if new_ex:
-                    cached_ex = recite.load_json(EXAMPLES_PATH)
-                    cached_ex[key] = new_ex
-                    recite.save_json(EXAMPLES_PATH, cached_ex)
-                    example = new_ex
+                    cached = recite.load_json(EXAMPLES_PATH)
+                    cached[key] = example = new_ex
+                    recite.save_json(EXAMPLES_PATH, cached)
                 if new_para:
                     cached_p = recite.load_json(PARAPHRASES_PATH)
                     if key not in cached_p:
-                        cached_p[key] = new_para
+                        cached_p[key] = para = new_para
                         recite.save_json(PARAPHRASES_PATH, cached_p)
-                        para = new_para
 
     para = para or {}
     return jsonify({
@@ -244,11 +207,10 @@ def api_tts():
         sections = recite.load_sections(WORDS_PATH)
         allowed = recite.find_word(sections, text) is not None
         if not allowed:
-            examples = recite.load_json(EXAMPLES_PATH)
-            norm_lower = text.lower()
+            norm = text.lower()
             allowed = any(
-                " ".join(str(v).strip().split()).lower() == norm_lower
-                for v in examples.values()
+                " ".join(str(v).split()).lower() == norm
+                for v in recite.load_json(EXAMPLES_PATH).values()
             )
     if not allowed:
         abort(404)
@@ -269,34 +231,22 @@ def api_list_words():
         srs = recite.load_json(SRS_PATH)
         paraphrases = recite.load_json(PARAPHRASES_PATH)
 
-    items = []
-    learned_count = 0
-    due_count = 0
+    items, learned, due = [], 0, 0
     for s in sections:
         for w in s.words:
             key = w.word.lower()
             rec = srs.get(key) or {}
             para = paraphrases.get(key) or {}
             if rec:
-                learned_count += 1
-                if rec.get("due", "") <= today:
-                    due_count += 1
+                learned += 1
+                due += rec.get("due", "") <= today
             items.append({
-                "word": w.word,
-                "translation": w.translation,
-                "section": w.section,
-                "interval": rec.get("interval", 0),
-                "due": rec.get("due", ""),
-                "synonyms": para.get("synonyms", []),
-                "nuance": para.get("nuance", ""),
+                "word": w.word, "translation": w.translation, "section": w.section,
+                "interval": rec.get("interval", 0), "due": rec.get("due", ""),
+                "synonyms": para.get("synonyms", []), "nuance": para.get("nuance", ""),
             })
     return jsonify({
-        "stats": {
-            "total": len(items),
-            "sections": len(sections),
-            "learned": learned_count,
-            "due": due_count,
-        },
+        "stats": {"total": len(items), "sections": len(sections), "learned": learned, "due": due},
         "words": items,
     })
 
@@ -306,16 +256,12 @@ def api_add_word():
     body = _json_body()
     word = str(body.get("word", "")).strip()
     translation = str(body.get("translation", "")).strip()
+    if err := _validate_cells(word, translation):
+        return err
     synonyms = _parse_synonyms(body.get("synonyms", ""))
     nuance = str(body.get("nuance", "")).strip()[:80]
-    if not word or not translation:
-        return jsonify({"ok": False, "error": "请填写英文和释义"}), 400
-    if (not recite.is_valid_cell(word, 100) or word.startswith("-")
-            or not recite.is_valid_cell(translation, 500)):
-        return jsonify({"ok": False,
-                        "error": "不能包含 | 或换行，英文不能以 - 开头"}), 400
-
     today = date.today().isoformat()
+
     with data_lock():
         existing = recite.find_word(recite.load_sections(WORDS_PATH), word)
         if existing is not None:
@@ -326,25 +272,20 @@ def api_add_word():
             if state.get("date") == today:
                 recite.save_json(STATE_PATH, state)
             if synonyms or nuance:
-                paraphrases = recite.load_json(PARAPHRASES_PATH)
-                cur = paraphrases.get(existing.word.lower()) or {}
-                merged_syns = _parse_synonyms(
-                    list(cur.get("synonyms", [])) + synonyms)
-                paraphrases[existing.word.lower()] = {
-                    "synonyms": merged_syns,
+                paras = recite.load_json(PARAPHRASES_PATH)
+                cur = paras.get(existing.word.lower()) or {}
+                paras[existing.word.lower()] = {
+                    "synonyms": _parse_synonyms(list(cur.get("synonyms", [])) + synonyms),
                     "nuance": nuance or cur.get("nuance", ""),
                 }
-                recite.save_json(PARAPHRASES_PATH, paraphrases)
-            return jsonify({
-                "ok": True, "duplicate": True,
-                "word": existing.word, "translation": existing.translation,
-            })
+                recite.save_json(PARAPHRASES_PATH, paras)
+            return jsonify({"ok": True, "duplicate": True, "word": existing.word, "translation": existing.translation})
 
         num = recite.append_word(WORDS_PATH, word, translation)
         if synonyms or nuance:
-            paraphrases = recite.load_json(PARAPHRASES_PATH)
-            paraphrases[word.lower()] = {"synonyms": synonyms, "nuance": nuance}
-            recite.save_json(PARAPHRASES_PATH, paraphrases)
+            paras = recite.load_json(PARAPHRASES_PATH)
+            paras[word.lower()] = {"synonyms": synonyms, "nuance": nuance}
+            recite.save_json(PARAPHRASES_PATH, paras)
     return jsonify({"ok": True, "duplicate": False, "section": num})
 
 
@@ -354,58 +295,54 @@ def api_edit_word():
     old_word = str(body.get("old_word", "")).strip()
     word = str(body.get("word", "")).strip()
     translation = str(body.get("translation", "")).strip()
+    if not old_word:
+        return jsonify({"ok": False, "error": "请填写完整的英文和释义"}), 400
+    if err := _validate_cells(word, translation):
+        return err
+
     has_para = "synonyms" in body or "nuance" in body
     synonyms = _parse_synonyms(body.get("synonyms", "")) if "synonyms" in body else None
     nuance = str(body.get("nuance", "")).strip()[:80] if "nuance" in body else None
-    if not old_word or not word or not translation:
-        return jsonify({"ok": False, "error": "请填写完整的英文和释义"}), 400
-    if (not recite.is_valid_cell(word, 100) or word.startswith("-")
-            or not recite.is_valid_cell(translation, 500)):
-        return jsonify({"ok": False,
-                        "error": "不能包含 | 或换行，英文不能以 - 开头"}), 400
 
     with data_lock():
         sections = recite.load_sections(WORDS_PATH)
         entry = recite.find_word(sections, old_word)
         if entry is None:
             return jsonify({"ok": False, "error": "未找到原单词"}), 404
-        if word.lower() != old_word.lower() and recite.find_word(sections, word):
+        renamed = word.lower() != old_word.lower()
+        if renamed and recite.find_word(sections, word):
             return jsonify({"ok": False, "error": "修改后的英文单词已存在"}), 400
 
         state = recite.load_json(STATE_PATH)
         srs = recite.load_json(SRS_PATH)
         examples = recite.load_json(EXAMPLES_PATH)
-        paraphrases = recite.load_json(PARAPHRASES_PATH)
-        renamed = word.lower() != old_word.lower()
+        paras = recite.load_json(PARAPHRASES_PATH)
         if not recite.update_word_entry(
             WORDS_PATH, entry, word=word, translation=translation,
-            state=state, srs=srs, examples=examples, paraphrases=paraphrases,
+            state=state, srs=srs, examples=examples, paraphrases=paras,
         ):
             return jsonify({"ok": False, "error": "写入词库失败，请刷新重试"}), 409
+
         if has_para:
-            cur = paraphrases.get(word.lower()) or {}
+            cur = paras.get(word.lower()) or {}
             next_syns = cur.get("synonyms", []) if synonyms is None else synonyms
             next_nuance = cur.get("nuance", "") if nuance is None else nuance
             if next_syns or next_nuance:
-                paraphrases[word.lower()] = {
-                    "synonyms": next_syns, "nuance": next_nuance,
-                }
+                paras[word.lower()] = {"synonyms": next_syns, "nuance": next_nuance}
             else:
-                paraphrases.pop(word.lower(), None)
+                paras.pop(word.lower(), None)
+
         if renamed:
             recite.save_json(STATE_PATH, state)
             recite.save_json(SRS_PATH, srs)
             recite.save_json(EXAMPLES_PATH, examples)
         if renamed or has_para:
-            recite.save_json(PARAPHRASES_PATH, paraphrases)
+            recite.save_json(PARAPHRASES_PATH, paras)
 
-    cur_para = paraphrases.get(word.lower()) or {}
+    cur_para = paras.get(word.lower()) or {}
     return jsonify({
-        "ok": True,
-        "word": word,
-        "translation": translation,
-        "synonyms": cur_para.get("synonyms", []),
-        "nuance": cur_para.get("nuance", ""),
+        "ok": True, "word": word, "translation": translation,
+        "synonyms": cur_para.get("synonyms", []), "nuance": cur_para.get("nuance", ""),
     })
 
 

@@ -4,7 +4,7 @@ wrong part-of-speech tags in the translations.
 
 Usage:
     python tools/proofread.py            # report only
-    python tools/proofread.py --apply   # fix Words.md in place (stop app.py first)
+    python tools/proofread.py --apply   # fix Words.md in place (safe while app.py runs)
 """
 
 from __future__ import annotations
