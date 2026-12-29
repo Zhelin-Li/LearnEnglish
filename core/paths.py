@@ -44,8 +44,10 @@ SRS_PATH = os.path.join(DATA_DIR, "srs.json")
 EXAMPLES_PATH = os.path.join(DATA_DIR, "examples.json")
 PARAPHRASES_PATH = os.path.join(DATA_DIR, "paraphrases.json")
 
-_thread_lock = threading.RLock()
-_LOCK_HASH = hashlib.sha1(os.path.abspath(DATA_DIR).encode("utf-8")).hexdigest()[:12]
+_thread_lock = threading.Lock()
+_LOCK_HASH = hashlib.sha1(
+    os.path.normcase(os.path.abspath(DATA_DIR)).encode("utf-8")
+).hexdigest()[:12]
 # Keep the lock file in the OS temp dir so we never pollute a cloud-synced
 # DATA_DIR or create DATA_DIR prematurely before sync is mounted.
 _LOCK_FILE = os.path.join(tempfile.gettempdir(), f"learnenglish-{_LOCK_HASH}.lock")

@@ -82,7 +82,8 @@ def collect_corrections(words: list[recite.WordEntry]) -> list[dict]:
 
 def main() -> None:
     do_apply = "--apply" in sys.argv
-    words = [w for s in recite.load_sections(WORDS_PATH) for w in s.words]
+    with data_lock():
+        words = [w for s in recite.load_sections(WORDS_PATH) for w in s.words]
     fixes = collect_corrections(words)
 
     if not fixes:
@@ -103,14 +104,15 @@ def main() -> None:
             examples = recite.load_json(EXAMPLES_PATH)
             paraphrases = recite.load_json(PARAPHRASES_PATH)
             applied = 0
+            renamed_any = False
             for fx in fixes:
                 old_word = fx["entry"].word
                 sections = recite.load_sections(WORDS_PATH)
                 fresh = recite.find_word(sections, old_word)
                 if fresh is None:
                     continue
-                if fx["word"].lower() != old_word.lower() and recite.find_word(
-                        sections, fx["word"]):
+                is_rename = fx["word"].lower() != old_word.lower()
+                if is_rename and recite.find_word(sections, fx["word"]):
                     continue
                 if not recite.update_word_entry(
                     WORDS_PATH, fresh, word=fx["word"],
@@ -120,10 +122,12 @@ def main() -> None:
                 ):
                     continue
                 applied += 1
-            recite.save_json(STATE_PATH, state)
-            recite.save_json(SRS_PATH, srs)
-            recite.save_json(EXAMPLES_PATH, examples)
-            recite.save_json(PARAPHRASES_PATH, paraphrases)
+                renamed_any = renamed_any or is_rename
+            if renamed_any:
+                recite.save_json(STATE_PATH, state)
+                recite.save_json(SRS_PATH, srs)
+                recite.save_json(EXAMPLES_PATH, examples)
+                recite.save_json(PARAPHRASES_PATH, paraphrases)
         print(f"\n已修正 {applied}/{len(fixes)} 处")
     else:
         print("\n（加 --apply 可将修正写回 Words.md）")

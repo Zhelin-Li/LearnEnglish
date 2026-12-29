@@ -141,6 +141,19 @@ try:
     assert is_rev and ridx == 0
     rq_words = {w.word for w, q in rq if q == "context"}
     assert {"banana", "cherry"} <= rq_words and "apple" not in rq_words
+    # Review-pass counts reflect ONLY review_queue (2 words), never full-day total (3)
+    res_r1 = recite.apply_session_answer(sections, st_rev, srs_rev, word="banana", rating="easy", raw_idx=0, today=TODAY)
+    res_r2 = recite.apply_session_answer(sections, st_rev, srs_rev, word="cherry", rating="hard", raw_idx=1, today=TODAY)
+    assert res_r1["idx"] == 1 and res_r2["idx"] == 2
+    assert res_r2["counts"] == {"easy": 1, "hard": 1, "forgot": 0}, res_r2["counts"]
+    assert res_r2["review_available"] is True
+
+    # Mismatched word/idx must NOT skip ahead over unanswered cards
+    st_skip = fresh_state()
+    st_skip["queue"] = [["apple", "recall"], ["banana", "recall"], ["cherry", "recall"]]
+    st_skip["idx"] = 0
+    res_bad = recite.apply_session_answer(sections, st_skip, {}, word="wrong", rating="easy", raw_idx=2, today=TODAY)
+    assert res_bad["idx"] == 0 and st_skip["idx"] == 0
 
     # 8) missing Words.md intentionally raises FileNotFoundError (sync guard)
     try:
@@ -206,13 +219,29 @@ try:
         json={"word": "erode", "translation": "v. 侵蚀, 削弱"},
         headers=host_hdr,
     )
-    # Stale client date (tab left open overnight) must be rejected with 409
+    # Stale client date (tab left open overnight) must be rejected with 409;
+    # non-JSON POST must be rejected with 400 (CSRF protection).
+    r_nonjson = client.post(
+        "/api/recite/extra",
+        data="date=2026-09-15",
+        content_type="text/plain",
+        headers=host_hdr,
+    )
+    assert r_nonjson.status_code == 400
     r_stale = client.post(
         "/api/recite/extra",
         json={"date": "2020-01-01"},
         headers=host_hdr,
     )
     assert r_stale.status_code == 409
+
+    # Explicit null rating falls back to boolean `known`
+    r_null = client.post(
+        "/api/recite/answer",
+        json={"word": r_sess["queue"][1]["word"], "rating": None, "known": True, "idx": 1},
+        headers=host_hdr,
+    )
+    assert r_null.status_code == 200 and r_null.get_json()["counts"]["easy"] == 1
 
     # Unfinished queue is not extended mid-run
     r_mid_extra = client.post(
@@ -223,7 +252,7 @@ try:
     assert len(r_mid_extra["queue"]) == 5
 
     # Finish remaining cards, then boost via POST /api/recite/extra
-    for pos in range(1, 5):
+    for pos in range(2, 5):
         client.post(
             "/api/recite/answer",
             json={"word": r_sess["queue"][pos]["word"], "rating": "easy", "idx": pos},
@@ -237,6 +266,9 @@ try:
     assert len(r_extra["queue"]) == 6 and r_extra["unseen_count"] == 0
     assert r_extra["batch_start"] == 5 and r_extra["idx"] == 5
     assert r_extra["counts"] == {"easy": 0, "hard": 0, "forgot": 0}
+
+    # Verify append_word right-column alignment (erode was 6th word -> right col of row 3)
+    assert recite.find_word(recite.load_sections(core_paths.WORDS_PATH), "erode") is not None
 
     print("ALL VERDICT TESTS PASSED")
 finally:

@@ -81,7 +81,7 @@ def _fetch_edge_mp3(text: str) -> bytes:
 
 
 def _fetch_youdao_mp3(text: str) -> bytes:
-    url = f"https://dict.youdao.com/dictvoice?type=2&audio={urllib.parse.quote(text)}"
+    url = f"https://dict.youdao.com/dictvoice?type=2&audio={urllib.parse.quote(text, safe='')}"
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     try:
         with urllib.request.urlopen(req, timeout=6.0) as resp:
@@ -114,7 +114,7 @@ def synthesize_mp3(text: str) -> str | None:
         if len(audio) <= 256:
             return None
 
-        tmp = f"{target}.{threading.get_ident()}.tmp"
+        tmp = f"{target}.{os.getpid()}.{threading.get_ident()}.tmp"
         try:
             with open(tmp, "wb") as f:
                 f.write(audio)

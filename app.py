@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 import webbrowser
 from datetime import date
 
@@ -32,6 +33,7 @@ from core.tts import synthesize_mp3
 
 HOST, PORT = "127.0.0.1", int(os.environ.get("LE_PORT", "5050"))
 _ALLOWED_HOSTS = {f"{HOST}:{PORT}", f"localhost:{PORT}"}
+_EX_STRIPES = [threading.Lock() for _ in range(16)]
 
 app = Flask(__name__, static_folder="static", static_url_path="")
 
@@ -82,7 +84,7 @@ def _entry_dict(w: recite.WordEntry, quiz: str, paraphrases: dict) -> dict:
 
 
 def _session_payload(sections, state, srs, paraphrases, queue, idx, review, today):
-    bcounts = recite.batch_counts(state)
+    bcounts = recite.batch_counts(state, review=review)
     review_avail = bool(recite.review_session(sections, state)) if (queue and idx >= len(queue)) else False
     return {
         "date": today,
@@ -116,8 +118,8 @@ def api_recite_session():
 
 @app.post("/api/recite/extra")
 def api_recite_extra():
-    body = request.get_json(silent=True) or {}
-    client_date = str(body.get("date", "")).strip() if isinstance(body, dict) else ""
+    body = _json_body()
+    client_date = str(body.get("date", "")).strip()
     today = date.today().isoformat()
     if client_date and client_date != today:
         return jsonify({"error": "session expired"}), 409
@@ -139,7 +141,7 @@ def api_recite_extra():
 def api_recite_answer():
     body = _json_body()
     word = str(body.get("word", "")).strip()
-    rating = body.get("rating", body.get("known") is True)
+    rating = body["rating"] if body.get("rating") is not None else (body.get("known") is True)
     today = date.today().isoformat()
 
     with data_lock():
@@ -167,29 +169,37 @@ def api_recite_example():
             return jsonify({"example": "", "synonyms": [], "nuance": ""})
         key = entry.word.lower()
         example = recite.load_json(EXAMPLES_PATH).get(key, "")
-        para = recite.load_json(PARAPHRASES_PATH).get(key)
+        para = recite.load_json(PARAPHRASES_PATH).get(key) or {}
 
     if not example or not para:
-        if not example and not para:
-            new_ex, new_para = generate_card_bundle(entry.word, entry.translation)
-        elif not example:
-            new_ex, new_para = generate_example(entry.word, entry.translation), {}
-        else:
-            new_ex, new_para = "", generate_paraphrase(entry.word, entry.translation)
-
-        if new_ex or new_para:
+        with _EX_STRIPES[hash(key) & 15]:
             with data_lock():
-                if new_ex:
-                    cached = recite.load_json(EXAMPLES_PATH)
-                    cached[key] = example = new_ex
-                    recite.save_json(EXAMPLES_PATH, cached)
-                if new_para:
-                    cached_p = recite.load_json(PARAPHRASES_PATH)
-                    if key not in cached_p:
-                        cached_p[key] = para = new_para
-                        recite.save_json(PARAPHRASES_PATH, cached_p)
+                example = recite.load_json(EXAMPLES_PATH).get(key, "")
+                para = recite.load_json(PARAPHRASES_PATH).get(key) or {}
 
-    para = para or {}
+            if not example or not para:
+                if not example and not para:
+                    new_ex, new_para = generate_card_bundle(entry.word, entry.translation)
+                elif not example:
+                    new_ex, new_para = generate_example(entry.word, entry.translation), {}
+                else:
+                    new_ex, new_para = "", generate_paraphrase(entry.word, entry.translation)
+
+                if new_ex or new_para:
+                    with data_lock():
+                        if new_ex:
+                            cached = recite.load_json(EXAMPLES_PATH)
+                            if not cached.get(key):
+                                cached[key] = new_ex
+                                recite.save_json(EXAMPLES_PATH, cached)
+                            example = cached[key]
+                        if new_para:
+                            cached_p = recite.load_json(PARAPHRASES_PATH)
+                            if not cached_p.get(key):
+                                cached_p[key] = new_para
+                                recite.save_json(PARAPHRASES_PATH, cached_p)
+                            para = cached_p[key]
+
     return jsonify({
         "example": example,
         "synonyms": para.get("synonyms", []),

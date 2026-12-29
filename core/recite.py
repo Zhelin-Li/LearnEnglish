@@ -42,7 +42,8 @@ _REPLACE_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.4, 0.8, 1.5)
 
 def _write_text(path: str, text: str) -> None:
     """Atomic temp-file write + rename with backoff for Windows cloud-sync locks."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if parent := os.path.dirname(path):
+        os.makedirs(parent, exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(text)
@@ -236,15 +237,15 @@ def count_unseen_words(sections: list[Section], srs: dict,
     )
 
 
-def batch_counts(state: dict) -> dict:
-    """Return {easy, hard, forgot} counts for queue[batch_start:]."""
-    queue = state.get("queue", [])
-    bstart = max(0, min(int(state.get("batch_start", 0)), len(queue)))
-    if bstart == 0:
+def batch_counts(state: dict, review: bool = False) -> dict:
+    """Return {easy, hard, forgot} counts for the active batch or review pass."""
+    queue = state.get("review_queue", []) if review else state.get("queue", [])
+    bstart = 0 if review else max(0, min(int(state.get("batch_start", 0)), len(queue)))
+    verdicts = state.get("verdicts") or {}
+    if not verdicts and not review and bstart == 0:
         return dict(state.get("counts") or {
             "easy": 0, "hard": 0, "forgot": state.get("missed", 0),
         })
-    verdicts = state.get("verdicts") or {}
     counts = {"easy": 0, "hard": 0, "forgot": 0}
     seen: set[str] = set()
     for item in queue[bstart:]:
@@ -414,14 +415,13 @@ def apply_session_answer(
 
     valid = (cur_idx <= pos < len(active_queue)
              and active_queue[pos][0].lower() == word.strip().lower())
-    if valid and (entry := find_word(sections, word)) is not None:
-        record_answer(state, srs, entry, rating, today)
-
-    if valid or pos >= cur_idx:
+    if valid:
+        if (entry := find_word(sections, word)) is not None:
+            record_answer(state, srs, entry, rating, today)
         state[i_key] = min(max(cur_idx, pos + 1), len(active_queue))
     idx = state[i_key]
 
-    bcounts = batch_counts(state)
+    bcounts = batch_counts(state, review=review)
     return {
         "idx": idx,
         "batch_start": 0 if review else int(state.get("batch_start", 0)),
@@ -452,11 +452,13 @@ def _pad_cell(content: str, old_cell: str) -> str:
     return " " + content + " " * max(1, len(old_cell) - 1 - len(content))
 
 
+def _fmt_cell(c: str, w: int) -> str:
+    s = f" {c}"
+    return s.ljust(w) if len(s) < w else s + " "
+
+
 def _fmt_row(cells: list[str], widths: list[int]) -> str:
-    def _cell(c: str, w: int) -> str:
-        s = f" {c}"
-        return s.ljust(w) if len(s) < w else s + " "
-    return "|" + "|".join(_cell(c, w) for c, w in zip(cells, widths)) + "|"
+    return "|" + "|".join(_fmt_cell(c, w) for c, w in zip(cells, widths)) + "|"
 
 
 def update_cells(path: str, entry: WordEntry, *,
@@ -559,8 +561,8 @@ def append_word(path: str, word: str, translation: str) -> int:
             parts = lines[last_row_i].split("|")
             while len(parts) < 6:
                 parts.insert(-1, "")
-            parts[3] = _fmt_row([word], [widths[2]]).strip("|")
-            parts[4] = _fmt_row([translation], [widths[3]]).strip("|")
+            parts[3] = _fmt_cell(word, widths[2])
+            parts[4] = _fmt_cell(translation, widths[3])
             lines[last_row_i] = "|".join(parts)
 
     _write_text(path, "\n".join(lines) + "\n")

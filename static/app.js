@@ -83,6 +83,7 @@ function pickEnglishVoice() {
 if (typeof speechSynthesis !== "undefined") speechSynthesis.getVoices();
 
 function stopSpeech() {
+  speakSeq++;
   if (speakTimer) { clearTimeout(speakTimer); speakTimer = null; }
   if (currentAudio) {
     currentAudio.onerror = null;
@@ -127,8 +128,8 @@ function speak(text, requireActivation = false) {
     preloadTts(norm);
     return;
   }
-  const seq = ++speakSeq;
   stopSpeech();
+  const seq = speakSeq;
 
   const audio = new Audio(`/api/tts?text=${encodeURIComponent(norm)}`);
   currentAudio = audio;
@@ -156,6 +157,7 @@ let mode = "recite";
 
 function setMode(next) {
   if (next === mode) return;
+  stopSpeech();
   mode = next;
   document.querySelectorAll(".tab").forEach((t) => {
     const active = t.dataset.mode === next;
@@ -280,11 +282,14 @@ function showReciteLoading() {
 async function loadReciteSession() {
   showReciteLoading();
   try {
-    applySession(await api("/api/recite/session"));
+    const s = await api("/api/recite/session");
+    applySession(s);
     recite.busy = false;
-    renderRecite();
+    if (mode === "recite") renderRecite();
   } catch {
-    reciteCard.replaceChildren(el("div", "hint", "加载失败，请检查后端是否运行且数据目录已就绪。"));
+    if (mode === "recite") {
+      reciteCard.replaceChildren(el("div", "hint", "加载失败，请检查后端是否运行且数据目录已就绪。"));
+    }
   }
 }
 
@@ -379,33 +384,31 @@ function renderCard() {
 }
 
 function fetchCardContext(entry) {
-  const wordAtFetch = entry.word;
   const fallbackHead = () => {
-    if (entry.quiz === "context" && recite.stage === "front") {
+    if (entry.quiz === "context") {
       recite.el.contextBox.hidden = true;
       recite.el.head.hidden = false;
     }
   };
   api(`/api/recite/example?word=${encodeURIComponent(entry.word)}`)
     .then((data) => {
-      if (recite.entry?.word !== wordAtFetch) return;
+      if (recite.entry !== entry) return;
       recite.example = data.example || "";
       if (data.synonyms?.length) recite.synonyms = data.synonyms;
       if (data.nuance) recite.nuance = data.nuance;
       if (recite.example) preloadTts(recite.example);
 
-      if (entry.quiz === "context" && recite.stage === "front") {
+      if (entry.quiz === "context") {
         if (recite.example) {
           appendHighlighted(recite.el.contextBox, "", recite.example, entry.word);
           recite.el.contextBox.append(speakBtn(recite.example, true));
         } else {
           fallbackHead();
         }
-      } else if (recite.stage === "back") {
-        renderBackDetails();
       }
+      if (recite.stage === "back") renderBackDetails();
     })
-    .catch(() => { if (recite.entry?.word === wordAtFetch) fallbackHead(); });
+    .catch(() => { if (recite.entry === entry) fallbackHead(); });
 }
 
 function renderBackDetails() {
@@ -463,17 +466,22 @@ async function submitRating(rating) {
   }
 }
 
+let resyncing = false;
 async function resyncSession() {
-  if (mode !== "recite" || recite.busy || !recite.date) return;
+  if (resyncing || mode !== "recite" || recite.busy || !recite.date) return;
+  resyncing = true;
   try {
     const s = await api("/api/recite/session");
+    if (mode !== "recite" || recite.busy) return;
     const sameDay = s.date === recite.date;
     if (sameDay && recite.stage === "back") return;
     if (sameDay && s.review === recite.review
         && s.queue.length === recite.queue.length && s.idx <= recite.idx) return;
     applySession(s);
     renderRecite();
-  } catch { /* ignore while restarting */ }
+  } catch { /* ignore while restarting */ } finally {
+    resyncing = false;
+  }
 }
 
 document.addEventListener("visibilitychange", () => {
@@ -506,7 +514,9 @@ function renderDone() {
 const RATE_KEYS = { 1: "forgot", ArrowLeft: "forgot", 2: "hard", " ": "hard", 3: "easy", Enter: "easy", ArrowRight: "easy" };
 
 document.addEventListener("keydown", (e) => {
-  if (e.repeat || mode !== "recite" || recite.idx >= recite.queue.length) return;
+  if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.isComposing
+      || mode !== "recite" || recite.idx >= recite.queue.length) return;
+  if ((e.key === " " || e.key === "Enter") && e.target.closest?.(".tab, #themeBtn")) return;
   if (recite.stage === "front" && (e.key === " " || e.key === "Enter")) {
     e.preventDefault();
     flipCard();
