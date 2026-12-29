@@ -166,7 +166,6 @@ let mode = "recite";
 
 function setMode(next) {
   if (next === mode) return;
-  stopCardTimer();
   mode = next;
   document.querySelectorAll(".tab").forEach((t) => {
     const active = t.dataset.mode === next;
@@ -291,26 +290,10 @@ const recite = {
   example: "",
   synonyms: [],
   nuance: "",
-  cardStartMs: 0,
-  timerHandle: null,
   el: null,
 };
 
-function stopCardTimer() {
-  if (recite.timerHandle) {
-    clearInterval(recite.timerHandle);
-    recite.timerHandle = null;
-  }
-}
-
-function updateTimerBadge(badge) {
-  const sec = (performance.now() - recite.cardStartMs) / 1000;
-  badge.textContent = `${sec.toFixed(1)}s`;
-  badge.className = "pill timer " + (sec < 1.5 ? "fast" : sec < 3.0 ? "slow" : "late");
-}
-
 async function loadReciteSession() {
-  stopCardTimer();
   showReciteLoading();
   try {
     const s = await api("/api/recite/session");
@@ -381,7 +364,6 @@ function makeExtraNewBtn(primary = false) {
 }
 
 function renderReciteEmpty() {
-  stopCardTimer();
   recite.stage = "done";
   reciteCard.replaceChildren();
   const box = el("div", "hint");
@@ -401,14 +383,12 @@ function renderReciteEmpty() {
 }
 
 function renderCard() {
-  stopCardTimer();
   const entry = recite.queue[recite.idx];
   recite.entry = entry;
   recite.stage = "front";
   recite.example = "";
   recite.synonyms = Array.isArray(entry.synonyms) ? entry.synonyms : [];
   recite.nuance = entry.nuance || "";
-  recite.cardStartMs = performance.now();
   reciteCard.replaceChildren();
 
   // meta row
@@ -416,15 +396,11 @@ function renderCard() {
   const meta = el("div", "meta");
   meta.append(el("span", "", `${recite.idx - bStart + 1} / ${recite.queue.length - bStart}`));
   const pills = el("span", "pills");
-  const timerPill = el("span", "pill timer fast", "0.0s");
-  pills.append(timerPill);
   if (bStart > 0 && !recite.review) pills.append(el("span", "pill", "加餐"));
   if (entry.quiz === "context") pills.append(el("span", "pill", "语境盲读"));
   pills.append(el("span", "pill", `S${entry.section}`));
   meta.append(pills);
   reciteCard.append(meta);
-
-  recite.timerHandle = setInterval(() => updateTimerBadge(timerPill), 100);
 
   // stage
   const stage = el("div", "stage");
@@ -446,7 +422,7 @@ function renderCard() {
     speak(entry.word, true);
   }
 
-  recite.el = { head, contextBox, meaning, paraphraseBox, exampleRow, timerPill };
+  recite.el = { head, contextBox, meaning, paraphraseBox, exampleRow };
   reciteCard.append(stage);
 
   // actions
@@ -461,7 +437,7 @@ function renderCard() {
   reciteCard.append(el("div", "kbd-hint",
     entry.quiz === "context"
       ? "先在心中读懂高亮词在句中的含义与逻辑 · 空格 / Enter 翻面"
-      : "1.5 秒内主动回忆词义（不依赖例句）· 空格 / Enter 翻面"));
+      : "先主动回忆词义（不依赖例句）· 空格 / Enter 翻面"));
 
   fetchCardContext(entry);
   const nextWord = recite.queue[recite.idx + 1]?.word;
@@ -533,8 +509,6 @@ function renderBackDetails() {
 function flipCard() {
   if (recite.stage !== "front") return;
   recite.stage = "back";
-  stopCardTimer();
-  updateTimerBadge(recite.el.timerPill);
 
   const entry = recite.entry;
   recite.el.head.hidden = false;
@@ -622,7 +596,6 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("focus", resyncSession);
 
 function renderDone() {
-  stopCardTimer();
   recite.stage = "done";
   reciteCard.replaceChildren();
   const box = el("div", "hint");

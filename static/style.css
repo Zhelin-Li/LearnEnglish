@@ -273,16 +273,6 @@ body {
   color: var(--accent-text);
 }
 
-.pill.timer {
-  background: var(--input);
-  color: var(--text2);
-  font-variant-numeric: tabular-nums;
-}
-
-.pill.timer.fast { color: var(--green); }
-.pill.timer.slow { color: var(--amber-text); }
-.pill.timer.late { color: var(--warn-text); }
-
 .context-sentence {
   font-size: clamp(1.05rem, 2.3vw, 1.25rem);
   line-height: 1.65;
